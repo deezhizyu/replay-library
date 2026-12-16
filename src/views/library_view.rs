@@ -8,7 +8,8 @@ use gpui::{
 use crate::components::icon::icon;
 use crate::components::pointer_surface::{PointerPhase, pointer_surface};
 use crate::components::slider::slider;
-use crate::components::text_field::{TextChanged, TextField};
+use crate::components::text_field::{Accepts, TextChanged, TextField};
+use crate::components::thumbnail_cache::ThumbnailCache;
 use crate::format::{format_count, format_duration, format_size};
 use crate::library::{Clip, SortOrder};
 use crate::library_model::LibraryModel;
@@ -56,6 +57,7 @@ pub struct LibraryView {
     sort_menu_open: bool,
     hover: Option<HoverState>,
     last_viewed: Option<String>,
+    thumbnails: Entity<ThumbnailCache>,
     focus_handle: FocusHandle,
 }
 
@@ -69,7 +71,7 @@ impl Focusable for LibraryView {
 
 impl LibraryView {
     pub fn new(model: Entity<LibraryModel>, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| TextField::new("Search videos", false, cx));
+        let search = cx.new(|cx| TextField::new("Search videos", Accepts::Text, cx));
         cx.subscribe(&search, |this, _, TextChanged(query): &TextChanged, cx| {
             this.reset_scroll = true;
             this.model
@@ -88,6 +90,7 @@ impl LibraryView {
             sort_menu_open: false,
             hover: None,
             last_viewed: None,
+            thumbnails: cx.new(|cx| ThumbnailCache::new(cx)),
             focus_handle: cx.focus_handle(),
         }
     }
@@ -124,7 +127,7 @@ impl LibraryView {
             }) if previous == clip_index && strip.is_some() => strip,
             _ => self
                 .model
-                .update(cx, |model, _| model.hover_strip(clip_index)),
+                .update(cx, |model, cx| model.hover_strip(clip_index, cx)),
         };
         self.hover = Some(HoverState {
             clip_index,
@@ -283,6 +286,7 @@ impl LibraryView {
                     .when(thumbnail_ready, |this| {
                         this.child(
                             img(clip.thumbnail_path())
+                                .image_cache(&self.thumbnails)
                                 .w_full()
                                 .h_full()
                                 .rounded(px(THUMBNAIL_RADIUS))
@@ -442,10 +446,13 @@ impl LibraryView {
                         96.0,
                         window,
                         cx,
-                        |fraction, cx| {
+                        |fraction, phase, cx| {
                             cx.update_global::<Settings, _>(|settings, _| {
                                 settings.thumbnail_size = fraction
                             });
+                            if phase == PointerPhase::Up {
+                                cx.global::<Settings>().save_or_report();
+                            }
                             cx.refresh_windows();
                         },
                     )),

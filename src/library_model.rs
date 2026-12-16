@@ -54,7 +54,7 @@ pub struct LibraryModel {
 }
 
 impl LibraryModel {
-    pub fn new(folders: Vec<FolderConfig>, cx: &mut Context<Self>) -> Self {
+    pub fn new(folders: Vec<FolderConfig>, watch_enabled: bool, cx: &mut Context<Self>) -> Self {
         let poll_task = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(POLL_INTERVAL).await;
@@ -95,7 +95,7 @@ impl LibraryModel {
             indexer: Indexer::start(),
             today: Date::today(),
             folders: Vec::new(),
-            watch_enabled: true,
+            watch_enabled,
             watcher: None,
             watch_events: None,
             rescan_due: None,
@@ -103,7 +103,7 @@ impl LibraryModel {
             _poll_task: poll_task,
             _save_task: save_task,
         };
-        model.set_folders(folders, true, cx);
+        model.set_folders(folders, watch_enabled, cx);
         model
     }
 
@@ -202,7 +202,7 @@ impl LibraryModel {
             output
                 .clips
                 .iter()
-                .filter(|clip| is_unseen(&self.index_by_id, &clip.id))
+                .filter(|clip| !self.index_by_id.contains_key(&clip.id))
                 .map(index_job)
                 .collect()
         };
@@ -210,7 +210,6 @@ impl LibraryModel {
         for (id, info) in output.probes {
             self.probes.entry(id).or_insert(info);
         }
-        self.thumbnails_ready = output.thumbnails_on_disk;
         for clip in &mut self.clips {
             clip.info = self.probes.get(&clip.id).cloned();
         }
@@ -220,6 +219,10 @@ impl LibraryModel {
             .enumerate()
             .map(|(index, clip)| (clip.id.clone(), index))
             .collect();
+        self.thumbnails_ready.extend(output.thumbnails_on_disk);
+        self.thumbnails_ready
+            .retain(|id| self.index_by_id.contains_key(id));
+        self.indexer.retain(|id| self.index_by_id.contains_key(id));
         if !self.clips.is_empty() && prune_probes(&mut self.probes, &self.index_by_id) {
             self.probes_dirty = true;
         }
@@ -262,13 +265,18 @@ impl LibraryModel {
         cx.notify();
     }
 
-    pub fn hover_strip(&mut self, clip_index: usize) -> Option<Filmstrip> {
+    pub fn hover_strip(&mut self, clip_index: usize, cx: &mut Context<Self>) -> Option<Filmstrip> {
         let clip = self.clips.get(clip_index)?;
         let duration = clip.info.as_ref()?.duration_seconds;
         if !self.hover_strips.contains_key(&clip.id)
             && self.hover_strips.len() >= MAXIMUM_HOVER_STRIPS
         {
-            self.hover_strips.clear();
+            let unused = std::mem::take(&mut self.hover_strips);
+            cx.defer(move |cx| {
+                for strip in unused.values() {
+                    strip.release_images(cx);
+                }
+            });
         }
         let strip = self.hover_strips.entry(clip.id.clone()).or_insert_with(|| {
             Filmstrip::start(
@@ -345,10 +353,6 @@ impl LibraryModel {
     }
 }
 
-fn is_unseen(known: &HashMap<String, usize>, id: &str) -> bool {
-    !known.contains_key(id)
-}
-
 fn index_job(clip: &Clip) -> IndexJob {
     IndexJob {
         cache_id: clip.id.clone(),
@@ -412,13 +416,6 @@ mod tests {
             audio_codec: "AAC".into(),
             audio_kbps: 128,
         }
-    }
-
-    #[test]
-    fn only_ids_missing_from_the_previous_scan_are_unseen() {
-        let known = HashMap::from([("old".to_string(), 0)]);
-        assert!(!is_unseen(&known, "old"));
-        assert!(is_unseen(&known, "new"));
     }
 
     #[test]

@@ -11,7 +11,7 @@ use crate::components::titlebar::titlebar;
 use crate::library::{Clip, ClipInfo};
 use crate::library_model::LibraryModel;
 use crate::media::source::VideoSource;
-use crate::recycle_bin::move_to_recycle_bin;
+use crate::recycle_bin::{Deletion, move_to_recycle_bin};
 use crate::theme;
 use crate::views::library_view::{LibraryEvent, LibraryView};
 use crate::views::player_view::{PlayerEvent, PlayerView};
@@ -76,7 +76,7 @@ impl AppView {
         if let Some(info) = clip
             .info
             .clone()
-            .filter(|info| !info.audio_codec.is_empty())
+            .filter(|info| !info.audio_codec.is_empty() && info.duration_seconds > 0.0)
         {
             self.show_player(clip, info, window, cx);
             return;
@@ -89,17 +89,19 @@ impl AppView {
                 .await;
             this.update_in(cx, |this, window, cx| match probed {
                 Ok(info) => this.show_player(clip, info, window, cx),
-                Err(_) => {
-                    let message = format!(
-                        "Could not open {}. The file may be damaged or unsupported.",
-                        clip.file_name()
-                    );
-                    this.show_notice(message, cx);
-                }
+                Err(_) => this.show_open_failure(&clip, cx),
             })
             .ok();
         })
         .detach();
+    }
+
+    fn show_open_failure(&mut self, clip: &Clip, cx: &mut Context<Self>) {
+        let message = format!(
+            "Could not open {}. The file may be missing, damaged or unsupported.",
+            clip.file_name()
+        );
+        self.show_notice(message, cx);
     }
 
     fn show_player(
@@ -113,8 +115,13 @@ impl AppView {
         cx.subscribe_in(
             &player,
             window,
-            |this, _, event: &PlayerEvent, window, cx| match event {
+            |this, player, event: &PlayerEvent, window, cx| match event {
                 PlayerEvent::Back => this.close_player(window, cx),
+                PlayerEvent::Failed => {
+                    let clip = player.read(cx).clip().clone();
+                    this.close_player(window, cx);
+                    this.show_open_failure(&clip, cx);
+                }
                 PlayerEvent::Delete => this.delete_clip(window, cx),
                 PlayerEvent::Navigate(direction) => this.navigate(*direction, window, cx),
             },
@@ -200,7 +207,7 @@ impl AppView {
     }
 }
 
-fn move_to_recycle_bin_when_released(path: &Path) -> anyhow::Result<()> {
+fn move_to_recycle_bin_when_released(path: &Path) -> anyhow::Result<Deletion> {
     let mut attempts = 0;
     loop {
         match move_to_recycle_bin(path) {

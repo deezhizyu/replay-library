@@ -50,9 +50,7 @@ fn main() -> anyhow::Result<()> {
             Ok(Some(settings)) => settings,
             Ok(None) => {
                 let first_start = detected();
-                if let Err(error) = first_start.save() {
-                    eprintln!("failed to save the first-start settings: {error:#}");
-                }
+                first_start.save_or_report();
                 first_start
             }
             Err(error) => {
@@ -61,6 +59,7 @@ fn main() -> anyhow::Result<()> {
             }
         };
         let folders = settings.folders.clone();
+        let watch_enabled = settings.watch_for_new_clips;
         cx.set_global(settings);
         cx.set_global(transcode::EncoderCatalog::start());
         cx.bind_keys([KeyBinding::new("ctrl-k", FocusSearch, Some("LibraryView"))]);
@@ -76,7 +75,7 @@ fn main() -> anyhow::Result<()> {
             ..Default::default()
         };
         let opened = cx.open_window(options, |window, cx| {
-            let library = cx.new(|cx| LibraryModel::new(folders, cx));
+            let library = cx.new(|cx| LibraryModel::new(folders, watch_enabled, cx));
             cx.new(|cx| AppView::new(library, window, cx))
         });
         if let Err(error) = opened {

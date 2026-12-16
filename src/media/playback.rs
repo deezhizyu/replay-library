@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::Instant;
 
 use ffmpeg::format::Pixel;
@@ -18,11 +18,12 @@ use crate::mutex_ext::MutexExt as _;
 const QUEUE_CAPACITY: usize = 8;
 const FALLBACK_FRAME_RATE: f64 = 60.0;
 const FULL_DECODE_MARGIN_SECONDS: f64 = 0.5;
+const PREVIEW_DISTANCE_SECONDS: f64 = 1.0;
 
-struct VideoFrame {
+pub struct VideoFrame {
     presentation_seconds: f64,
-    preview: bool,
-    image: Arc<RenderImage>,
+    pub preview: bool,
+    pub image: Arc<RenderImage>,
 }
 
 struct SeekRequest {
@@ -70,7 +71,6 @@ pub struct PlaybackStats {
 
 pub struct Playback {
     shared: Arc<Shared>,
-    worker: Option<JoinHandle<()>>,
     info: ClipInfo,
 }
 
@@ -81,7 +81,7 @@ impl Playback {
                 frames: VecDeque::new(),
                 seek: Some(SeekRequest {
                     seconds: 0.0,
-                    exact: false,
+                    exact: true,
                     generation: 0,
                 }),
                 generation: 0,
@@ -96,15 +96,11 @@ impl Playback {
             }),
             wake: Condvar::new(),
         });
-        let worker = thread::spawn({
+        thread::spawn({
             let shared = shared.clone();
             move || decode_loop(&shared, &path)
         });
-        Self {
-            shared,
-            worker: Some(worker),
-            info,
-        }
+        Self { shared, info }
     }
 
     pub fn seek(&self, seconds: f64, exact: bool) {
@@ -150,12 +146,16 @@ impl Playback {
         }
     }
 
+    pub fn failed(&self) -> bool {
+        self.shared.lock().failed
+    }
+
     pub fn finished(&self) -> bool {
         let state = self.shared.lock();
         (state.ended && state.frames.is_empty()) || state.failed
     }
 
-    pub fn take_frame(&self, position_seconds: f64) -> Option<Arc<RenderImage>> {
+    pub fn take_frame(&self, position_seconds: f64) -> Option<VideoFrame> {
         let tolerance = 0.5 / f64::from(self.info.frame_rate.max(1.0));
         let mut state = self.shared.lock();
         let mut latest = None;
@@ -167,7 +167,7 @@ impl Playback {
         if latest.is_some() {
             self.shared.wake.notify_all();
         }
-        latest.map(|frame| frame.image)
+        latest
     }
 }
 
@@ -175,14 +175,11 @@ impl Drop for Playback {
     fn drop(&mut self) {
         self.shared.lock().quit = true;
         self.shared.wake.notify_all();
-        if let Some(worker) = self.worker.take() {
-            worker.join().ok();
-        }
     }
 }
 
-fn keeps_frame(scrub_frame: bool, current_generation: bool) -> bool {
-    scrub_frame || current_generation
+fn exact_target(seconds: f64, duration_seconds: f64, frame_duration: f64) -> f64 {
+    seconds.min(duration_seconds - frame_duration).max(0.0)
 }
 
 fn discards_non_reference_frames(presentation: f64, skip_until: Option<f64>) -> bool {
@@ -237,13 +234,16 @@ fn decode_loop(shared: &Shared, path: &Path) {
             Step::Quit => return,
             Step::Seek(request) => {
                 generation = request.generation;
-                skip_until = request.exact.then_some(request.seconds);
-                preview_pending = request.exact;
+                skip_until = request
+                    .exact
+                    .then(|| exact_target(request.seconds, info.duration_seconds, frame_duration));
+                let far = (request.seconds - last_presentation).abs() > PREVIEW_DISTANCE_SECONDS;
+                preview_pending = request.exact && far && !shared.lock().playing;
                 scrub_pending = !request.exact;
                 if source.seek_seconds(request.seconds).is_err() {
                     skip_until = None;
                 }
-                source.discard_non_reference_frames(skip_until.is_some());
+                source.discard_non_reference_frames(false);
                 last_presentation = request.seconds;
             }
             Step::Decode => {}
@@ -289,13 +289,13 @@ fn decode_loop(shared: &Shared, path: &Path) {
                     - state.average_frame_milliseconds)
                     * 0.1;
                 let current = state.generation == generation;
-                if keeps_frame(scrub_frame, current) {
+                if scrub_frame || current {
                     if scrub_frame {
                         state.frames.clear();
                     }
                     state.frames.push_back(VideoFrame {
                         presentation_seconds: presentation,
-                        preview: scrub_frame,
+                        preview: scrub_frame || !reached,
                         image,
                     });
                 }
@@ -316,19 +316,23 @@ fn decode_loop(shared: &Shared, path: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::{discards_non_reference_frames, keeps_frame};
+    use super::{discards_non_reference_frames, exact_target};
+
+    #[test]
+    fn a_seek_to_the_very_end_lands_on_the_last_frame() {
+        let frame_duration = 1.0 / 60.0;
+        let last_frame = 29.999_87;
+        let target = exact_target(30.016_536, 30.016_536, frame_duration);
+        assert!(last_frame + frame_duration * 0.5 >= target);
+        assert!(last_frame - frame_duration * 0.5 < target);
+        assert_eq!(exact_target(12.3, 30.016_536, frame_duration), 12.3);
+        assert_eq!(exact_target(0.0, 0.0, frame_duration), 0.0);
+    }
 
     #[test]
     fn non_reference_frames_are_discarded_only_far_before_the_target() {
         assert!(discards_non_reference_frames(1.0, Some(10.0)));
         assert!(!discards_non_reference_frames(9.6, Some(10.0)));
         assert!(!discards_non_reference_frames(1.0, None));
-    }
-
-    #[test]
-    fn stale_scrub_frame_is_kept_and_stale_exact_frame_is_dropped() {
-        assert!(keeps_frame(true, false));
-        assert!(keeps_frame(false, true));
-        assert!(!keeps_frame(false, false));
     }
 }

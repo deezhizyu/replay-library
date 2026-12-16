@@ -8,10 +8,27 @@ use crate::theme;
 
 pub struct TextChanged(pub String);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Accepts {
+    Text,
+    Integer,
+    Decimal,
+}
+
+impl Accepts {
+    fn allows(self, character: char) -> bool {
+        match self {
+            Self::Text => !character.is_control(),
+            Self::Integer => character.is_ascii_digit(),
+            Self::Decimal => character.is_ascii_digit() || character == '.',
+        }
+    }
+}
+
 pub struct TextField {
     text: String,
     placeholder: SharedString,
-    numeric_only: bool,
+    accepts: Accepts,
     maximum_length: Option<usize>,
     inherit_text_size: bool,
     centered: bool,
@@ -29,13 +46,13 @@ impl Focusable for TextField {
 impl TextField {
     pub fn new(
         placeholder: impl Into<SharedString>,
-        numeric_only: bool,
+        accepts: Accepts,
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
             text: String::new(),
             placeholder: placeholder.into(),
-            numeric_only,
+            accepts,
             maximum_length: None,
             inherit_text_size: false,
             centered: false,
@@ -77,6 +94,9 @@ impl TextField {
 
     fn handle_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
+        if keystroke.key != "escape" {
+            cx.stop_propagation();
+        }
         let command = keystroke.modifiers.control || keystroke.modifiers.platform;
         match keystroke.key.as_str() {
             "backspace" => {
@@ -101,17 +121,14 @@ impl TextField {
     }
 
     fn insert(&mut self, typed: &str) {
-        let numeric_only = self.numeric_only;
+        let accepts = self.accepts;
         let remaining = self.maximum_length.map_or(usize::MAX, |maximum| {
             maximum.saturating_sub(self.text.chars().count())
         });
         self.text.extend(
             typed
                 .chars()
-                .filter(|character| {
-                    !character.is_control()
-                        && (!numeric_only || character.is_ascii_digit() || *character == '.')
-                })
+                .filter(|character| accepts.allows(*character))
                 .take(remaining),
         );
     }
@@ -159,5 +176,20 @@ impl Render for TextField {
                         .bg(theme::accent()),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Accepts;
+
+    #[test]
+    fn whole_number_fields_reject_a_decimal_point() {
+        let typed = |accepts: Accepts| -> String {
+            "1a2.5".chars().filter(|c| accepts.allows(*c)).collect()
+        };
+        assert_eq!(typed(Accepts::Integer), "125");
+        assert_eq!(typed(Accepts::Decimal), "12.5");
+        assert_eq!(typed(Accepts::Text), "1a2.5");
     }
 }

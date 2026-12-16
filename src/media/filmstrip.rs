@@ -1,11 +1,12 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
 use ffmpeg::format::Pixel;
 use ffmpeg::software::scaling::Flags;
 use ffmpeg_next as ffmpeg;
-use gpui::RenderImage;
+use gpui::{App, RenderImage};
 
 use crate::media::convert::{FrameConverter, fit_within};
 use crate::media::render_image::from_bgra;
@@ -20,6 +21,7 @@ const TILE_HEIGHT: u32 = 108;
 #[derive(Clone)]
 pub struct Filmstrip {
     tiles: Arc<Mutex<Vec<Option<Arc<RenderImage>>>>>,
+    finished: Arc<AtomicBool>,
 }
 
 impl Filmstrip {
@@ -30,11 +32,16 @@ impl Filmstrip {
         open: fn(&Path) -> anyhow::Result<VideoSource>,
     ) -> Self {
         let tiles = Arc::new(Mutex::new(vec![None; tile_count]));
+        let finished = Arc::new(AtomicBool::new(false));
         thread::spawn({
             let tiles = tiles.clone();
-            move || fill(&path, duration_seconds, tiles, open)
+            let finished = finished.clone();
+            move || {
+                fill(&path, duration_seconds, tiles, open);
+                finished.store(true, Ordering::SeqCst);
+            }
         });
-        Self { tiles }
+        Self { tiles, finished }
     }
 
     pub fn tiles(&self) -> Vec<Option<Arc<RenderImage>>> {
@@ -49,8 +56,14 @@ impl Filmstrip {
             .or_else(|| tiles.iter().flatten().next().cloned())
     }
 
-    pub fn complete(&self) -> bool {
-        self.tiles().iter().all(Option::is_some)
+    pub fn finished(&self) -> bool {
+        self.finished.load(Ordering::SeqCst)
+    }
+
+    pub fn release_images(&self, cx: &mut App) {
+        for image in self.tiles().into_iter().flatten() {
+            cx.drop_image(image, None);
+        }
     }
 }
 
@@ -85,5 +98,23 @@ fn fill(
         if let Ok(image) = image {
             tiles.lock_ignoring_poison()[index] = Some(image);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    #[test]
+    fn an_unreadable_clip_still_finishes() {
+        let strip = Filmstrip::start(PathBuf::from("missing.mp4"), 10.0, 4, VideoSource::open);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !strip.finished() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(strip.finished());
+        assert!(strip.tiles().iter().all(Option::is_none));
     }
 }

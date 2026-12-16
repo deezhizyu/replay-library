@@ -54,9 +54,7 @@ impl SettingsView {
     fn update_settings(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
         cx.update_global::<Settings, _>(|settings, _| change(settings));
         let settings = cx.global::<Settings>().clone();
-        if let Err(error) = settings.save() {
-            eprintln!("failed to save the settings: {error:#}");
-        }
+        settings.save_or_report();
         self.library.update(cx, |library, cx| {
             library.set_folders(settings.folders, settings.watch_for_new_clips, cx)
         });

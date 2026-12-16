@@ -1,6 +1,7 @@
 use super::*;
 use crate::components::timeline::timeline_ruler;
 use crate::format::format_timecode;
+use crate::trim_selection::ruler_marks;
 
 const PANEL_WIDTH: f32 = 400.0;
 
@@ -194,7 +195,7 @@ impl PlayerView {
                 )
         };
         let hover = self.hover_fraction;
-        let marks = ruler_labels(self.info.duration_seconds);
+        let marks = ruler_marks(self.info.duration_seconds);
         div()
             .flex_none()
             .flex()
@@ -218,6 +219,7 @@ impl PlayerView {
                             .hover(|style| style.text_color(theme::text()))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.selection = TrimSelection::whole(this.info.duration_seconds);
+                                this.seek_to(this.selection.start, true);
                                 cx.notify();
                             }))
                             .child("Reset"),
@@ -231,8 +233,4 @@ impl PlayerView {
             )
             .child(timeline_ruler(marks, self.info.duration_seconds))
     }
-}
-
-fn ruler_labels(duration: f64) -> Vec<f64> {
-    crate::trim_selection::ruler_marks(duration)
 }

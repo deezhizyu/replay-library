@@ -60,6 +60,11 @@ impl Queues {
         None
     }
 
+    fn retain(&mut self, is_listed: impl Fn(&str) -> bool) {
+        self.known.retain(|id| is_listed(id));
+        self.claimed.retain(|id| is_listed(id));
+    }
+
     fn forget_all(&mut self) {
         self.known.clear();
         self.claimed.clear();
@@ -104,6 +109,10 @@ impl Indexer {
     pub fn prioritize(&self, job: IndexJob) {
         self.shared.queues.lock_ignoring_poison().prioritize(job);
         self.shared.wake.notify_one();
+    }
+
+    pub fn retain(&self, is_listed: impl Fn(&str) -> bool) {
+        self.shared.queues.lock_ignoring_poison().retain(is_listed);
     }
 
     pub fn forget_all(&self) {
@@ -175,6 +184,20 @@ mod tests {
         queues.prioritize(job("a"));
         assert!(queues.claim_next().is_some());
         queues.prioritize(job("a"));
+        assert!(queues.claim_next().is_none());
+    }
+
+    #[test]
+    fn a_clip_that_was_unlisted_is_indexed_again_when_it_returns() {
+        let mut queues = Queues::default();
+        for id in ["kept", "unlisted"] {
+            queues.enqueue(job(id));
+            assert!(queues.claim_next().is_some());
+        }
+        queues.retain(|id| id == "kept");
+        queues.enqueue(job("kept"));
+        queues.enqueue(job("unlisted"));
+        assert_eq!(queues.claim_next().unwrap().cache_id, "unlisted");
         assert!(queues.claim_next().is_none());
     }
 

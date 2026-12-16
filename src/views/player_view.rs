@@ -20,7 +20,7 @@ use crate::components::button::{ButtonKind, button, icon_button};
 use crate::components::icon::icon;
 use crate::components::pointer_surface::PointerPhase;
 use crate::components::slider::slider;
-use crate::components::text_field::{TextChanged, TextField};
+use crate::components::text_field::{Accepts, TextChanged, TextField};
 use crate::components::timeline::{TIMELINE_HEIGHT, TimelineMarks, preview_left, timeline};
 use crate::compress_plan::CompressTarget;
 use crate::export_options::{
@@ -57,6 +57,7 @@ const AUDIO_DRIFT_CORRECTION: f64 = 0.25;
 
 pub enum PlayerEvent {
     Back,
+    Failed,
     Delete,
     Navigate(isize),
 }
@@ -163,30 +164,30 @@ impl PlayerView {
         };
         let streams = SourceStreams::from_info(&info, source);
         let custom_megabytes = cx.new(|cx| {
-            TextField::new("12", true, cx)
+            TextField::new("12", Accepts::Integer, cx)
                 .with_maximum_length(MAXIMUM_MEGABYTES_DIGITS)
                 .inheriting_text_size()
         });
         let custom_height_field = cx.new(|cx| {
-            TextField::new("0", true, cx)
+            TextField::new("0", Accepts::Integer, cx)
                 .with_maximum_length(MAXIMUM_HEIGHT_DIGITS)
                 .inheriting_text_size()
                 .centered()
         });
         let custom_frame_rate_field = cx.new(|cx| {
-            TextField::new("0", true, cx)
+            TextField::new("0", Accepts::Integer, cx)
                 .with_maximum_length(MAXIMUM_FRAME_RATE_DIGITS)
                 .inheriting_text_size()
                 .centered()
         });
         let video_bitrate_field = cx.new(|cx| {
-            TextField::new("Mbps", true, cx)
+            TextField::new("Mbps", Accepts::Decimal, cx)
                 .with_maximum_length(MAXIMUM_VIDEO_BITRATE_LENGTH)
                 .inheriting_text_size()
                 .centered()
         });
         let audio_bitrate_field = cx.new(|cx| {
-            TextField::new("kbps", true, cx)
+            TextField::new("kbps", Accepts::Integer, cx)
                 .with_maximum_length(MAXIMUM_AUDIO_BITRATE_DIGITS)
                 .inheriting_text_size()
                 .centered()
@@ -247,6 +248,20 @@ impl PlayerView {
             },
         )
         .detach();
+        for field in [
+            &custom_megabytes,
+            &custom_height_field,
+            &custom_frame_rate_field,
+            &video_bitrate_field,
+            &audio_bitrate_field,
+        ] {
+            let handle = field.focus_handle(cx);
+            cx.on_blur(&handle, window, |_, window, cx| {
+                // A change made while gpui is still drawing does not repaint the window.
+                cx.defer_in(window, |this, _, cx| this.show_applied_values(cx));
+            })
+            .detach();
+        }
         let export_options = ExportOptions::for_source(source, streams);
         let mut view = Self {
             subtitle: taken_label(clip.taken, today).into(),
@@ -297,6 +312,13 @@ impl PlayerView {
         };
         view.sync_bitrate_fields(cx);
         view.set_playing(true);
+        cx.on_release(|this, cx| {
+            this.filmstrip.release_images(cx);
+            if let Some(image) = this.current_image.take() {
+                cx.drop_image(image, None);
+            }
+        })
+        .detach();
         cx.on_app_quit(|this, _| {
             this.job = None;
             async {}
@@ -310,13 +332,13 @@ impl PlayerView {
     }
 
     pub fn position(&self) -> f64 {
-        let position = if self.playing {
+        let position = if self.playing && !self.awaiting_frame {
             self.base_position
                 + self.base_instant.elapsed().as_secs_f64() * SPEEDS[self.speed_index]
         } else {
             self.base_position
         };
-        position.clamp(0.0, self.info.duration_seconds)
+        position.clamp(0.0, self.info.duration_seconds.max(0.0))
     }
 
     fn encoders(&self, cx: &App) -> Option<Encoders> {
@@ -337,13 +359,13 @@ impl PlayerView {
         }
         self.base_position = self.position();
         self.base_instant = Instant::now();
+        self.playing = playing;
+        self.playback.set_playing(playing);
         let (start, end) = self.playback_bounds();
         if playing && (self.base_position >= end - 0.05 || self.base_position < start) {
             self.seek_to(start, true);
         }
-        self.playing = playing;
-        self.playback.set_playing(playing);
-        self.audio.set_playing(playing);
+        self.audio.set_playing(playing && !self.awaiting_frame);
     }
 
     fn toggle_playing(&mut self) {
@@ -357,11 +379,13 @@ impl PlayerView {
         self.awaiting_frame = true;
         self.seek_started.get_or_insert_with(Instant::now);
         self.playback.seek(seconds, exact);
+        self.audio.set_playing(false);
         self.audio.seek(seconds);
     }
 
     fn seek_relative(&mut self, delta: f64) {
-        self.seek_to(self.position() + delta, true);
+        let (start, end) = self.playback_bounds();
+        self.seek_to((self.position() + delta).clamp(start, end), true);
     }
 
     fn step_frame(&mut self, direction: f64) {
@@ -372,6 +396,7 @@ impl PlayerView {
                 (self.base_position + frame_duration).min(self.info.duration_seconds);
             self.awaiting_frame = true;
             self.playback.step_frame();
+            self.audio.seek(self.base_position);
         } else {
             self.seek_to(self.base_position - frame_duration, true);
         }
@@ -381,7 +406,11 @@ impl PlayerView {
         self.base_position = self.position();
         self.base_instant = Instant::now();
         self.speed_index = (self.speed_index + 1) % SPEEDS.len();
-        self.audio.set_enabled(SPEEDS[self.speed_index] == 1.0);
+        let audible = SPEEDS[self.speed_index] == 1.0;
+        if audible {
+            self.audio.seek(self.base_position);
+        }
+        self.audio.set_enabled(audible);
     }
 
     fn pointer_on_timeline(&mut self, phase: PointerPhase, fraction: f32, width: f32) {
@@ -407,7 +436,9 @@ impl PlayerView {
             PointerPhase::Up => {
                 self.scrubbing = false;
                 self.drag_to(seconds, true);
-                self.dragged_handle = None;
+                if self.dragged_handle.take().is_some() {
+                    self.seek_to(self.selection.start, true);
+                }
                 if self.resume_after_scrub {
                     self.set_playing(true);
                 }
@@ -450,13 +481,35 @@ impl PlayerView {
         self.set_playing(false);
         self.mode = mode;
         self.job = None;
+        if mode == Mode::Export {
+            self.seek_to(self.selection.start, true);
+        }
         self.sync_bitrate_fields(cx);
         cx.notify();
     }
 
+    fn show_applied_values(&mut self, cx: &mut Context<Self>) {
+        let height = self.export_options.height.to_string();
+        let frame_rate = self.export_options.frame_rate.to_string();
+        self.custom_height_field
+            .update(cx, |field, cx| field.set_text(height, cx));
+        self.custom_frame_rate_field
+            .update(cx, |field, cx| field.set_text(frame_rate, cx));
+        if let CompressTarget::Custom(megabytes) = self.compress_target {
+            self.custom_megabytes
+                .update(cx, |field, cx| field.set_text(megabytes.to_string(), cx));
+        }
+        self.sync_bitrate_fields(cx);
+    }
+
     fn sync_bitrate_fields(&mut self, cx: &mut Context<Self>) {
         self.export_options.recompute_bitrate(self.source);
-        let megabits = format!("{:.1}", f64::from(self.export_options.video_kbps) / 1000.0);
+        let megabits = f64::from(self.export_options.video_kbps) / 1000.0;
+        let megabits = if self.export_options.video_kbps_edited {
+            megabits.to_string()
+        } else {
+            format!("{megabits:.1}")
+        };
         let audio = self.export_options.audio_kbps.to_string();
         self.video_bitrate_field
             .update(cx, |field, cx| field.set_text(megabits, cx));
@@ -467,27 +520,35 @@ impl PlayerView {
     fn follow_audio_clock(&mut self) {
         self.audio
             .set_volume(if self.muted { 0.0 } else { self.volume });
+        if self.audio.take_output_opened() {
+            self.audio.seek(self.position());
+        }
         if !self.playing || SPEEDS[self.speed_index] != 1.0 {
             return;
         }
         if let Some(audio_position) = self.audio.position() {
-            let drift = audio_position - self.position();
-            if drift.abs() > AUDIO_DRIFT_TOLERANCE_SECONDS
-                && drift.abs() < AUDIO_DRIFT_LIMIT_SECONDS
-            {
-                self.base_position += drift * AUDIO_DRIFT_CORRECTION;
-            }
+            self.base_position += clock_correction(audio_position - self.position());
         }
     }
 
-    fn advance(&mut self, window: &mut Window) {
+    fn advance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.playback.failed() {
+            cx.emit(PlayerEvent::Failed);
+            return;
+        }
         self.follow_audio_clock();
         let position = self.position();
-        if let Some(image) = self.playback.take_frame(position) {
-            if let Some(previous) = self.current_image.replace(image) {
+        let frame = self.playback.take_frame(position);
+        let arrived = frame.as_ref().is_some_and(|frame| !frame.preview);
+        if self.awaiting_frame && (arrived || self.playback.finished()) {
+            self.awaiting_frame = false;
+            self.base_instant = Instant::now();
+            self.audio.set_playing(self.playing);
+        }
+        if let Some(frame) = frame {
+            if let Some(previous) = self.current_image.replace(frame.image) {
                 window.drop_image(previous).ok();
             }
-            self.awaiting_frame = false;
             self.presented_frames += 1;
             if let Some(started) = self.seek_started.take() {
                 self.seek_latency_milliseconds = started.elapsed().as_secs_f32() * 1000.0;
@@ -500,8 +561,7 @@ impl PlayerView {
             self.presented_window_start = Instant::now();
         }
         let (start, end) = self.playback_bounds();
-        let at_end = position >= end - END_EPSILON_SECONDS || self.playback.finished();
-        if self.playing && at_end {
+        if self.playing && position >= end - END_EPSILON_SECONDS {
             if self.mode == Mode::Export && self.loop_clip {
                 self.seek_to(start, true);
             } else {
@@ -516,17 +576,21 @@ impl PlayerView {
         if (width - sent_width).abs() > TARGET_RESIZE_THRESHOLD
             || (height - sent_height).abs() > TARGET_RESIZE_THRESHOLD
         {
+            let grew = width > sent_width || height > sent_height;
             self.sent_target = (width, height);
             let scale = window.scale_factor();
             self.playback
                 .set_target_size(((width * scale) as u32, (height * scale) as u32));
+            if grew && !self.playing && !self.scrubbing {
+                self.seek_to(self.base_position, true);
+            }
         }
         let exporting = self.job.is_some();
         if self.playing
             || self.awaiting_frame
             || self.scrubbing
             || exporting
-            || !self.filmstrip.complete()
+            || !self.filmstrip.finished()
         {
             window.request_animation_frame();
         }
@@ -548,6 +612,14 @@ impl PlayerView {
             "right" => self.seek_relative(if shift { 1.0 } else { SEEK_STEP_SECONDS }),
             "," => self.step_frame(-1.0),
             "." => self.step_frame(1.0),
+            "i" if self.mode == Mode::Export => {
+                self.selection.set_start(self.position());
+                self.seek_to(self.selection.start, true);
+            }
+            "o" if self.mode == Mode::Export => {
+                self.selection.set_end(self.position());
+                self.seek_to(self.selection.start, true);
+            }
             "f" => window.toggle_fullscreen(),
             "m" => self.muted = !self.muted,
             "d" => self.debug = !self.debug,
@@ -868,7 +940,7 @@ impl PlayerView {
                 84.0,
                 window,
                 cx,
-                move |fraction, cx| {
+                move |fraction, _, cx| {
                     view.update(cx, |this, cx| {
                         this.volume = fraction;
                         this.muted = false;
@@ -993,6 +1065,16 @@ impl PlayerView {
     }
 }
 
+fn clock_correction(drift: f64) -> f64 {
+    if drift.abs() <= AUDIO_DRIFT_TOLERANCE_SECONDS {
+        0.0
+    } else if drift.abs() < AUDIO_DRIFT_LIMIT_SECONDS {
+        drift * AUDIO_DRIFT_CORRECTION
+    } else {
+        drift
+    }
+}
+
 fn initial_target(window: &Window) -> (u32, u32) {
     let viewport = window.viewport_size();
     let scale = window.scale_factor();
@@ -1003,7 +1085,7 @@ fn initial_target(window: &Window) -> (u32, u32) {
 
 impl Render for PlayerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.advance(window);
+        self.advance(window, cx);
         let body = match self.mode {
             Mode::Watch => self.watch_layout(window, cx).into_any_element(),
             Mode::Export => self.workspace_layout(window, cx).into_any_element(),
@@ -1018,5 +1100,18 @@ impl Render for PlayerView {
             .child(body)
             .children(self.job.as_ref().map(|_| self.export_dialog(cx)))
             .children(self.confirming_delete.then(|| self.delete_dialog(cx)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clock_correction;
+
+    #[test]
+    fn the_clock_ignores_jitter_glides_over_small_drift_and_jumps_over_large_drift() {
+        assert_eq!(clock_correction(0.01), 0.0);
+        assert_eq!(clock_correction(-0.2), -0.05);
+        assert_eq!(clock_correction(-1.5), -1.5);
+        assert_eq!(clock_correction(0.8), 0.8);
     }
 }

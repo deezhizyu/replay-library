@@ -92,6 +92,12 @@ impl Settings {
         fs::rename(&temporary, &file).context("failed to replace the settings file")
     }
 
+    pub fn save_or_report(&self) {
+        if let Err(error) = self.save() {
+            eprintln!("failed to save the settings: {error:#}");
+        }
+    }
+
     fn clamped(mut self) -> Self {
         self.thumbnail_size = self.thumbnail_size.clamp(0.0, 1.0);
         self

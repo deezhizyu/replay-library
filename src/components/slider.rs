@@ -14,12 +14,15 @@ pub fn slider(
     width: f32,
     window: &mut Window,
     cx: &mut App,
-    on_change: impl Fn(f32, &mut App) + 'static,
+    on_change: impl Fn(f32, PointerPhase, &mut App) + 'static,
 ) -> impl IntoElement {
     let fraction = fraction.clamp(0.0, 1.0);
     pointer_surface(id, window, cx, move |event, cx| {
-        if matches!(event.phase, PointerPhase::Down | PointerPhase::Drag) {
-            on_change(event.fraction(), cx);
+        if matches!(
+            event.phase,
+            PointerPhase::Down | PointerPhase::Drag | PointerPhase::Up
+        ) {
+            on_change(event.fraction(), event.phase, cx);
         }
     })
     .w(px(width))
