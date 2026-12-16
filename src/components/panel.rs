@@ -30,7 +30,6 @@ pub fn choice_chip(
     label: impl Into<SharedString>,
     selected: bool,
     mono: bool,
-    enabled: bool,
 ) -> Stateful<Div> {
     div()
         .id(id)
@@ -44,8 +43,7 @@ pub fn choice_chip(
         .text_size(px(13.0))
         .font_weight(FontWeight::MEDIUM)
         .when(mono, |this| this.font_family(theme::MONO_FONT))
-        .when(enabled, |this| this.cursor_pointer())
-        .when(!enabled, |this| this.opacity(0.4))
+        .cursor_pointer()
         .when(selected, |this| {
             this.border_color(theme::accent())
                 .bg(theme::accent_soft())
@@ -55,9 +53,7 @@ pub fn choice_chip(
             this.border_color(theme::border())
                 .bg(theme::surface())
                 .text_color(theme::text())
-                .when(enabled, |this| {
-                    this.hover(|style| style.bg(theme::surface_hover()))
-                })
+                .hover(|style| style.bg(theme::surface_hover()))
         })
         .child(label.into())
 }
@@ -88,24 +84,7 @@ pub fn choice_card(
         .when(!selected, |this| {
             this.border_color(theme::border()).bg(theme::surface())
         })
-        .child(
-            div()
-                .size(px(18.0))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .border_2()
-                .border_color(if selected {
-                    theme::accent()
-                } else {
-                    theme::border_strong()
-                })
-                .when(selected, |this| {
-                    this.child(div().size(px(8.0)).rounded_full().bg(theme::accent()))
-                }),
-        )
+        .child(radio_dot(selected))
         .child(
             div()
                 .flex_1()
@@ -130,6 +109,25 @@ pub fn choice_card(
                 .text_color(theme::text_dim())
                 .child(text)
         }))
+}
+
+pub fn radio_dot(selected: bool) -> impl IntoElement {
+    div()
+        .size(px(18.0))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .border_2()
+        .border_color(if selected {
+            theme::accent()
+        } else {
+            theme::border_strong()
+        })
+        .when(selected, |this| {
+            this.child(div().size(px(8.0)).rounded_full().bg(theme::accent()))
+        })
 }
 
 pub fn table_row(label: &str, value: String) -> impl IntoElement {

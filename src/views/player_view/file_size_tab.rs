@@ -1,5 +1,7 @@
+use gpui::{Div, Stateful};
+
 use super::*;
-use crate::components::panel::{section_title, table_row};
+use crate::components::panel::{radio_dot, section_title, table_row};
 use crate::compress_plan::{CompressPlan, plan};
 use crate::format::format_size;
 
@@ -23,28 +25,11 @@ impl PlayerView {
                       chosen_target: CompressTarget,
                       detail: String| {
             let selected = target == chosen_target;
-            div()
-                .id(id)
-                .h(px(76.0))
-                .w_full()
-                .px_4()
-                .flex()
-                .items_center()
-                .gap_4()
-                .rounded(px(12.0))
-                .border_1()
-                .cursor_pointer()
-                .when(selected, |this| {
-                    this.border_color(theme::accent()).bg(theme::accent_soft())
-                })
-                .when(!selected, |this| {
-                    this.border_color(theme::border()).bg(theme::surface())
-                })
+            size_card(id, selected)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.compress_target = chosen_target;
                     cx.notify();
                 }))
-                .child(radio_dot(selected))
                 .child(
                     div()
                         .w(px(84.0))
@@ -116,23 +101,7 @@ impl PlayerView {
                         preview_detail(CompressTarget::Megabytes20),
                     ))
                     .child(
-                        div()
-                            .id("target-custom")
-                            .h(px(76.0))
-                            .w_full()
-                            .px_4()
-                            .flex()
-                            .items_center()
-                            .gap_4()
-                            .rounded(px(12.0))
-                            .border_1()
-                            .cursor_pointer()
-                            .when(custom_selected, |this| {
-                                this.border_color(theme::accent()).bg(theme::accent_soft())
-                            })
-                            .when(!custom_selected, |this| {
-                                this.border_color(theme::border()).bg(theme::surface())
-                            })
+                        size_card("target-custom", custom_selected)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 if !matches!(this.compress_target, CompressTarget::Custom(_)) {
                                     let megabytes = this
@@ -150,7 +119,6 @@ impl PlayerView {
                                 this.custom_megabytes.read(cx).focus(window);
                                 cx.notify();
                             }))
-                            .child(radio_dot(custom_selected))
                             .child(
                                 div()
                                     .min_w(px(84.0))
@@ -215,21 +183,23 @@ impl PlayerView {
     }
 }
 
-fn radio_dot(selected: bool) -> impl IntoElement {
+fn size_card(id: &'static str, selected: bool) -> Stateful<Div> {
     div()
-        .size(px(18.0))
-        .flex_none()
+        .id(id)
+        .h(px(76.0))
+        .w_full()
+        .px_4()
         .flex()
         .items_center()
-        .justify_center()
-        .rounded_full()
-        .border_2()
-        .border_color(if selected {
-            theme::accent()
-        } else {
-            theme::border_strong()
-        })
+        .gap_4()
+        .rounded(px(12.0))
+        .border_1()
+        .cursor_pointer()
         .when(selected, |this| {
-            this.child(div().size(px(8.0)).rounded_full().bg(theme::accent()))
+            this.border_color(theme::accent()).bg(theme::accent_soft())
         })
+        .when(!selected, |this| {
+            this.border_color(theme::border()).bg(theme::surface())
+        })
+        .child(radio_dot(selected))
 }

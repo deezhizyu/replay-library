@@ -119,7 +119,6 @@ fn selection_frame(start: f32, end: f32) -> Div {
         .w(relative(end - start))
         .border_y_2()
         .border_color(theme::accent())
-        .child(div())
         .child(handle(0.0))
         .child(handle(1.0))
 }

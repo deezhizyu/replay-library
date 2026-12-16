@@ -22,7 +22,6 @@ impl AssetSource for EmbeddedAssets {
             "icons/volume.svg" => include_bytes!("../assets/icons/volume.svg"),
             "icons/volume-x.svg" => include_bytes!("../assets/icons/volume-x.svg"),
             "icons/fullscreen.svg" => include_bytes!("../assets/icons/fullscreen.svg"),
-            "icons/zap.svg" => include_bytes!("../assets/icons/zap.svg"),
             "icons/scissors.svg" => include_bytes!("../assets/icons/scissors.svg"),
             "icons/file.svg" => include_bytes!("../assets/icons/file.svg"),
             "icons/folder.svg" => include_bytes!("../assets/icons/folder.svg"),

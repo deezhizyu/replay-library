@@ -23,7 +23,7 @@ impl PlayerView {
             .is_some();
         let estimated = self.export_options.estimated_bytes(self.selection.length());
         let tab_chip = |id: &'static str, label: &'static str, tab: ExportTab| {
-            choice_chip(id, label, self.export_tab == tab, false, true).on_click(cx.listener(
+            choice_chip(id, label, self.export_tab == tab, false).on_click(cx.listener(
                 move |this, _, _, cx| {
                     this.export_tab = tab;
                     cx.notify();
@@ -158,7 +158,6 @@ impl PlayerView {
                                     format!("{height}p"),
                                     !custom_height && self.export_options.height == height,
                                     true,
-                                    true,
                                 )
                                 .on_click(cx.listener(
                                     move |this, _, _, cx| {
@@ -178,7 +177,7 @@ impl PlayerView {
                                 )
                                 .into_any_element()
                             } else {
-                                choice_chip("height-custom", "Custom", false, false, true)
+                                choice_chip("height-custom", "Custom", false, false)
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.custom_height = true;
                                         let height = this.export_options.height.to_string();
@@ -211,7 +210,6 @@ impl PlayerView {
                                     format!("{rate} fps"),
                                     !custom_frame_rate && self.export_options.frame_rate == rate,
                                     true,
-                                    true,
                                 )
                                 .on_click(cx.listener(
                                     move |this, _, _, cx| {
@@ -231,7 +229,7 @@ impl PlayerView {
                                 )
                                 .into_any_element()
                             } else {
-                                choice_chip("rate-custom", "Custom", false, false, true)
+                                choice_chip("rate-custom", "Custom", false, false)
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.custom_frame_rate = true;
                                         let rate = this.export_options.frame_rate.to_string();
@@ -295,7 +293,6 @@ impl PlayerView {
                             audio.label(),
                             self.export_options.audio == audio,
                             false,
-                            true,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.export_options.select_audio(audio);
