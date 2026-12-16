@@ -1,5 +1,7 @@
 use std::path::Path;
 
+use gpui::PromptLevel;
+
 use super::*;
 use crate::components::icon::icon;
 use crate::export_options::scaled_width;
@@ -67,9 +69,23 @@ impl PlayerView {
             let Ok(Ok(Some(path))) = receiver.await else {
                 return;
             };
-            let mut path = path;
-            if path.extension().is_none() {
-                path.set_extension("mp4");
+            let (path, renamed) = with_mp4_extension(path);
+            if renamed && path.exists() {
+                let question = format!("{} already exists. Replace it?", path.display());
+                let Ok(answer) = cx.update(|window, cx| {
+                    window.prompt(
+                        PromptLevel::Warning,
+                        &question,
+                        None,
+                        &["Replace", "Cancel"],
+                        cx,
+                    )
+                }) else {
+                    return;
+                };
+                if answer.await != Ok(0) {
+                    return;
+                }
             }
             this.update(cx, |this, cx| {
                 let format_label = format!(
@@ -81,7 +97,11 @@ impl PlayerView {
                 let encoder_label = format!(
                     "{} · {}",
                     spec.codec.short_label(),
-                    if spec.encoder.hardware { "GPU" } else { "CPU" }
+                    if spec.encoder.hardware() {
+                        "GPU"
+                    } else {
+                        "CPU"
+                    }
                 );
                 let mut spec = spec;
                 spec.output = path.clone();
@@ -107,17 +127,22 @@ impl PlayerView {
         let output = job.output.to_string_lossy().into_owned();
         let finished = matches!(phase, JobPhase::Done { .. });
         let (title, percent) = match &phase {
-            JobPhase::Running { fraction, .. } => (
-                if compressing {
+            JobPhase::Running { fraction, pass, .. } => {
+                let action = if compressing {
                     "Compressing clip"
                 } else {
                     "Exporting clip"
-                },
-                Some(*fraction),
-            ),
-            JobPhase::Done { .. } => ("Saved", None),
-            JobPhase::Failed(_) => ("Export failed", None),
-            JobPhase::Cancelled => ("Cancelled", None),
+                };
+                let title = if *pass > 1 {
+                    format!("{action} · pass {pass}, the last one was too big")
+                } else {
+                    action.to_string()
+                };
+                (title, Some(*fraction))
+            }
+            JobPhase::Done { .. } => ("Saved".to_string(), None),
+            JobPhase::Failed(_) => ("Export failed".to_string(), None),
+            JobPhase::Cancelled => ("Cancelled".to_string(), None),
         };
         let bar_color = if finished {
             theme::success()
@@ -326,5 +351,32 @@ impl PlayerView {
                     ),
             )
             .into_any_element()
+    }
+}
+
+fn with_mp4_extension(mut path: PathBuf) -> (PathBuf, bool) {
+    let complete = path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("mp4"));
+    if !complete {
+        path.as_mut_os_string().push(".mp4");
+    }
+    (path, !complete)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_with_dots_still_get_the_mp4_extension() {
+        let named = |name: &str| with_mp4_extension(PathBuf::from(name));
+        assert_eq!(named("D:/clip.mp4"), ("D:/clip.mp4".into(), false));
+        assert_eq!(named("D:/clip.MP4"), ("D:/clip.MP4".into(), false));
+        assert_eq!(named("D:/clip"), ("D:/clip.mp4".into(), true));
+        assert_eq!(
+            named("D:/Game 2026.11.21-19.01"),
+            ("D:/Game 2026.11.21-19.01.mp4".into(), true)
+        );
     }
 }

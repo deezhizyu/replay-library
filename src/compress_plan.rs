@@ -1,5 +1,5 @@
 use crate::export_options::{
-    AudioChoice, ExportOptions, SourceFormat, SourceStreams, VideoCodec, scaled_width,
+    AudioChoice, ExportOptions, SourceFormat, SourceStreams, VideoCodec, scaled_width, stream_bytes,
 };
 use crate::library::nominal_frame_rate;
 
@@ -51,7 +51,7 @@ pub struct CompressPlan {
 
 impl CompressPlan {
     pub fn estimated_bytes(&self, duration_seconds: f64) -> u64 {
-        (f64::from(self.video_kbps + self.audio_kbps) * 1000.0 / 8.0 * duration_seconds) as u64
+        stream_bytes(self.video_kbps + self.audio_kbps, duration_seconds)
     }
 
     pub fn applied_to(&self, mut options: ExportOptions) -> ExportOptions {
@@ -157,7 +157,7 @@ mod tests {
     }
 
     #[test]
-    fn long_clips_fall_to_the_bottom_of_the_ladder_but_stay_within_budget() {
+    fn long_clips_fall_to_the_bottom_of_the_ladder() {
         let chosen = plan(CompressTarget::Megabytes8, 1_800.0, SOURCE, STREAMS);
         assert_eq!(chosen.height, 360);
         assert!(chosen.video_kbps >= 150);

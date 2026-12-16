@@ -66,9 +66,7 @@ impl AudioChoice {
     }
 
     pub fn from_label(label: &str) -> Option<Self> {
-        [Self::Aac, Self::Opus]
-            .into_iter()
-            .find(|choice| choice.label() == label)
+        Self::ALL.into_iter().find(|choice| choice.label() == label)
     }
 }
 
@@ -137,6 +135,10 @@ const AUDIO_BITRATE_STEPS: [u32; 9] = [32, 48, 64, 96, 128, 160, 192, 256, 320];
 pub const MINIMUM_VIDEO_KBPS: u32 = 300;
 pub const MAXIMUM_VIDEO_KBPS: u32 = 120_000;
 pub const MAXIMUM_AUDIO_KBPS: u32 = 512;
+
+pub fn stream_bytes(kbps: u32, duration_seconds: f64) -> u64 {
+    (f64::from(kbps) * 1000.0 / 8.0 * duration_seconds) as u64
+}
 
 pub fn available_heights(source: SourceFormat) -> Vec<u32> {
     let mut heights = vec![source.height];
@@ -230,8 +232,7 @@ impl ExportOptions {
     }
 
     pub fn estimated_bytes(&self, duration_seconds: f64) -> u64 {
-        (f64::from(self.video_kbps + self.audio_kbps) * 1000.0 / 8.0 * duration_seconds.max(0.0))
-            as u64
+        stream_bytes(self.video_kbps + self.audio_kbps, duration_seconds)
     }
 }
 
