@@ -26,7 +26,7 @@ cargo run --release
 | Space / K | Play or pause |
 | Left / Right | Seek 5 s (Shift: 1 s) |
 | , / . | Step one frame |
-| I / O | Set trim in / out |
+| I / O | Set trim in / out (Export) |
 | F | Fullscreen |
 | M | Mute |
 | D | Playback statistics |
