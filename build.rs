@@ -19,8 +19,9 @@ fn copy_ffmpeg_binaries() {
     let output_directory = PathBuf::from(env::var("OUT_DIR").expect("cargo sets OUT_DIR"));
     let profile_directory = output_directory
         .ancestors()
-        .nth(3)
-        .expect("OUT_DIR sits three levels below the profile directory");
+        .find(|directory| directory.ends_with("build"))
+        .and_then(Path::parent)
+        .expect("OUT_DIR sits inside the build directory of the profile directory");
 
     println!("cargo:rerun-if-changed={}", ffmpeg_binaries.display());
     let Ok(entries) = fs::read_dir(&ffmpeg_binaries) else {
