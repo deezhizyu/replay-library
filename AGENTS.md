@@ -17,7 +17,7 @@ Checklist:
 
 Prefer, in order: the standard library, a crate already in the tree, a new vetted crate. Pin versions through `Cargo.lock`, which is committed. Record any new dependency and the reason for it in the dependency table below.
 
-Bundled binaries (FFmpeg) follow the same rule: download only from the official release page of the project that builds them, pin the exact release tag and the SHA256 of the archive, verify the hash in `scripts/fetch-ffmpeg.ps1`, and record the vetting in the table below.
+Bundled binaries (FFmpeg) follow the same rule: download only from the official release page of the project that builds them, pin the exact release tag and the SHA256 of the archive (for BtbN, only the last build of a month: daily builds are deleted after 14 builds, month-end builds are kept for two years), verify the hash in `scripts/fetch-ffmpeg.ps1`, and record the vetting in the table below.
 
 ## GitHub Actions
 
@@ -59,7 +59,7 @@ See `PLAN.md` for the design and the build order.
 | `cargo-audit` (CI tool) | `cargo audit` in `ci.yml` against the RustSec advisory database | Repo `rustsec/rustsec`, 15M downloads, since 2017. Owners are the RustSec maintainers (`tarcieri`, `Shnatsel`, `djc`, `alex`, the `rustsec:working-group` team). Installed with `--locked`. |
 | `winresource` (build) | Executable icon | Used and vetted in blink-reminder. |
 | Inter 4.1, JetBrains Mono 2.304 (fonts in `assets/fonts`) | UI typography from the design | Official GitHub releases of `rsms/inter` (v4.1, zip SHA256 `9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e`) and `JetBrains/JetBrainsMono` (v2.304, zip SHA256 `6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf`). SIL Open Font License, license files kept next to the fonts. GitHub exposes no digest for these assets, so the hashes were recorded at first download. |
-| FFmpeg `n9.0.2-61-gd59078794d` LGPL shared win64 | Hardware decode, encoders, `ffmpeg.exe` for export | BtbN/FFmpeg-Builds release `autobuild-2026-11-21-12-37`, built and published by `github-actions[bot]`. Archive SHA256 `499fa5e468f9ea6a4d38647f81f9ca4a9ac33655f30faf54b7a800ca9f4d6e5f` matches both the release `checksums.sha256` and the GitHub asset digest; `scripts/fetch-ffmpeg.ps1` refuses any other hash. LGPL build: no x264/x265 (software HEVC via `libkvazaar`, AV1 via `libsvtav1`, H.264 via `libopenh264`, GPU encoders AMF, NVENC, QSV). |
+| FFmpeg `n9.0.2-39-g7adfbe40dc` LGPL shared win64 | Hardware decode, encoders, `ffmpeg.exe` for export | BtbN/FFmpeg-Builds release `autobuild-2026-10-31-12-59`, built and published by `github-actions[bot]`. Archive SHA256 `e907b01fa4783913151237e37df2a10fa97d99a1598a021bf59d4ae62ffed4c0` matches both the release `checksums.sha256` and the GitHub asset digest; `scripts/fetch-ffmpeg.ps1` refuses any other hash. LGPL build: no x264/x265 (software HEVC via `libkvazaar`, AV1 via `libsvtav1`, H.264 via `libopenh264`, GPU encoders AMF, NVENC, QSV). |
 
 Run `cargo audit` after every dependency change.
 

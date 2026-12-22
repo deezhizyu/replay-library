@@ -1,8 +1,8 @@
 $ErrorActionPreference = "Stop"
 
-$releaseTag = "autobuild-2026-11-21-12-37"
-$archiveName = "ffmpeg-n9.0.2-61-gd59078794d-win64-lgpl-shared-9.0.zip"
-$archiveSha256 = "499fa5e468f9ea6a4d38647f81f9ca4a9ac33655f30faf54b7a800ca9f4d6e5f"
+$releaseTag = "autobuild-2026-10-31-12-59"
+$archiveName = "ffmpeg-n9.0.2-39-g7adfbe40dc-win64-lgpl-shared-9.0.zip"
+$archiveSha256 = "e907b01fa4783913151237e37df2a10fa97d99a1598a021bf59d4ae62ffed4c0"
 
 $root = Split-Path -Parent $PSScriptRoot
 $destination = Join-Path $root "third_party/ffmpeg"
